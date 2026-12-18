@@ -16,7 +16,8 @@ export function deviceName(): string {
   }
   return n;
 }
-const myId = (() => { let i = sessionStorage.getItem('point.tab'); if (!i) { i = crypto.randomUUID().slice(0, 8); sessionStorage.setItem('point.tab', i); } return i; })();
+// One id per open copy of the app (per page load, per frame), so two copies on one device still sync.
+const myId = crypto.randomUUID().slice(0, 8);
 
 export function watchLive(id: string, cb: (l: Live, mine: boolean) => void): () => void {
   let stop = () => {};

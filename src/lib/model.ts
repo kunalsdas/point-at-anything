@@ -28,6 +28,9 @@ function toContents(turns: Turn[]): Content[] {
   })) as Content[];
 }
 
+/** Gemini sometimes cuts a stream off mid-way when it is overloaded (the SDK reports a parse failure). */
+const retryable = (e: unknown) => /parse-failed|Failed to parse stream|overloaded|RESOURCE_EXHAUSTED|429|503|UNAVAILABLE/i.test(String((e as Error)?.message ?? e));
+
 /** Stream an app program; onText receives the full program so far. Returns the final program. */
 export async function streamApp(turns: Turn[], onText: (program: string) => void, signal?: AbortSignal): Promise<string> {
   // Hard limits so the UI never hangs: 40 s to the first token, 120 s in total.
@@ -37,20 +40,33 @@ export async function streamApp(turns: Turn[], onText: (program: string) => void
   let first = false;
   const firstTimer = setTimeout(() => { if (!first) ac.abort(new Error('The model took too long to start. Please try again.')); }, 40_000);
   const totalTimer = setTimeout(() => ac.abort(new Error('The model took too long. Please try again.')), 120_000);
+  // What is on screen. A retry restarts the program, so it only replaces this once it has caught up.
+  let best = '';
   try {
-    const res = await model.generateContentStream({ contents: toContents(turns) }, { signal: ac.signal } as never);
-    let out = '';
-    for await (const chunk of res.stream) {
-      if (ac.signal.aborted) break;
-      first = true;
-      out += chunk.text();
-      onText(cleanProgram(out));
+    for (let attempt = 0; ; attempt++) {
+      let out = '';
+      try {
+        const res = await model.generateContentStream({ contents: toContents(turns) }, { signal: ac.signal } as never);
+        for await (const chunk of res.stream) {
+          if (ac.signal.aborted) break;
+          first = true;
+          out += chunk.text();
+          const p = cleanProgram(out);
+          if (attempt === 0 || p.length >= best.length) { best = p; onText(p); }
+        }
+        if (ac.signal.aborted && !signal?.aborted) throw ac.signal.reason ?? new Error('Stopped');
+        return cleanProgram(out);
+      } catch (e) {
+        if (ac.signal.aborted && !signal?.aborted && ac.signal.reason instanceof Error) throw ac.signal.reason;
+        if (ac.signal.aborted || !retryable(e)) throw e;
+        if (attempt >= 2) {
+          if (best.length > 600) return best; // Keep a mostly complete app rather than nothing.
+          throw new Error('Gemini is busy right now. Please try again in a moment.');
+        }
+        console.warn(`Stream cut off (attempt ${attempt + 1}), retrying`, e);
+        await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+      }
     }
-    if (ac.signal.aborted && !signal?.aborted) throw ac.signal.reason ?? new Error('Stopped');
-    return cleanProgram(out);
-  } catch (e) {
-    if (ac.signal.aborted && !signal?.aborted && ac.signal.reason instanceof Error) throw ac.signal.reason;
-    throw e;
   } finally {
     clearTimeout(firstTimer); clearTimeout(totalTimer);
     signal?.removeEventListener('abort', stop);
