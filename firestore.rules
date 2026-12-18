@@ -32,5 +32,18 @@ service cloud.firestore {
         && request.resource.data.lang is string && request.resource.data.lang.size() <= 5;
       allow update, delete: if false;
     }
+    // Live shared state of a stickered object: everyone who scans it sees the same timer,
+    // choices and activity. Small, typed, and only for apps that exist.
+    match /pointLive/{id} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null
+        && exists(/databases/$(db)/documents/pointApps/$(id))
+        && request.resource.data.keys().hasOnly(['state', 'events', 'by', 'updatedAt'])
+        && request.resource.data.state is map && request.resource.data.state.size() <= 60
+        && request.resource.data.events is list && request.resource.data.events.size() <= 20
+        && request.resource.data.by is string && request.resource.data.by.size() <= 40
+        && request.resource.data.updatedAt is int;
+      allow delete: if false;
+    }
   }
 }

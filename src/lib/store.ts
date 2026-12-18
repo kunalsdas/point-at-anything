@@ -26,7 +26,10 @@ export async function loadApp(id: string): Promise<SavedApp | null> {
   return s.exists() ? (s.data() as SavedApp) : null;
 }
 
-export const appUrl = (id: string) => `${location.origin}/a/${id}`;
+// Stickers always link to the public site (the saved apps live in the same Firestore),
+// so a QR printed from a local build still works when scanned.
+const PUBLIC_ORIGIN = 'https://point-at-anything.web.app';
+export const appUrl = (id: string) => `${['localhost', '127.0.0.1'].includes(location.hostname) ? PUBLIC_ORIGIN : location.origin}/a/${id}`;
 
 /** Downscale an image (file, blob or element) to a JPEG; returns base64 without the data: prefix. */
 export async function toJpeg(src: Blob | HTMLImageElement | HTMLVideoElement, max = 1024, quality = 0.85): Promise<string> {
