@@ -5,9 +5,10 @@ import QRCode from 'qrcode';
 import { streamApp, appTitle, MODEL, type Turn } from './lib/model';
 import { firstTurnText, followUpText, LANGS, type LangCode } from './lib/prompt';
 import { saveApp, loadApp, appUrl, toJpeg } from './lib/store';
-import { library, StageContext } from './lib/library';
+import { library, StageContext, HostContext } from './lib/library';
 import { makeTheme } from './lib/theme';
 import { Icon } from './components/Icon';
+import { Camera } from './components/Camera';
 import { listThings, getThing, upsertThing, removeThing, newThingId, upcomingToday, type Thing } from './lib/things';
 import { normTime, reminderIcs, downloadIcs, scheduleToday, notify, readTimer, writeTimer, type RunningTimer } from './lib/actions';
 import { accentFromPhoto } from './lib/color';
@@ -85,7 +86,7 @@ export default function App() {
           {screen.kind !== 'home' ? <button className="btn ghost sm top-new" onClick={goHome}><Icon name="camera" size={16} /><span>Point at something else</span></button> : <span className="top-note">Every object deserves an app</span>}
         </header>
         {screen.kind === 'home' && <Home onPhoto={start} onOpen={openThing} timer={timer} now={now} />}
-        {screen.kind === 'app' && <AppView key={screen.thingId + (screen.program ? 'p' : '')} {...screen} onNew={goHome} onTimer={startTimer} say={say} />}
+        {screen.kind === 'app' && <AppView key={screen.thingId + (screen.program ? 'p' : '')} {...screen} onNew={goHome} onTimer={startTimer} say={say} timer={timer} now={now} />}
         {screen.kind === 'loading-shared' && <div className="center-note"><span className="spin" /> Opening this object's app…</div>}
         {screen.kind === 'missing' && <div className="center-note">This sticker's app wasn't found. <button className="link" onClick={goHome}>Make a new one</button></div>}
         <footer className="foot"><span><b>Point</b> · generative UI with <a href="https://www.openui.com" target="_blank" rel="noopener">OpenUI</a> + Gemini</span><span>Answers can be wrong: check anything safety-critical.</span></footer>
@@ -150,6 +151,7 @@ function DemoStage({ onPick, onFile }: { onPick: () => void; onFile: (f: File) =
 function Home({ onPhoto, onOpen, timer, now }: { onPhoto: (b: Blob) => void; onOpen: (t: Thing) => void; timer: RunningTimer | null; now: number }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const samplesRef = useRef<HTMLElement>(null);
+  const [cam, setCam] = useState(false);
   const [things, setThings] = useState<Thing[]>(listThings);
 
   useEffect(() => {
@@ -158,7 +160,11 @@ function Home({ onPhoto, onOpen, timer, now }: { onPhoto: (b: Blob) => void; onO
     return () => removeEventListener('paste', onPaste);
   }, [onPhoto]);
 
-  const pick = () => fileRef.current?.click();
+  // Phones get a real viewfinder; laptops get the file picker.
+  const pick = () => {
+    if (matchMedia('(pointer: coarse)').matches && 'mediaDevices' in navigator) setCam(true);
+    else fileRef.current?.click();
+  };
   const pickSample = async (src: string) => onPhoto(await (await fetch(src)).blob());
   const status = (t: Thing): [string, string, boolean] => {
     if (timer?.thingId === t.id && now < timer.endsAt) return ['timer', `${fmtLeft(timer.endsAt - now)} left · ${timer.label}`, true];
@@ -191,6 +197,7 @@ function Home({ onPhoto, onOpen, timer, now }: { onPhoto: (b: Blob) => void; onO
         </div>
         <DemoStage onPick={pick} onFile={onPhoto} />
       </section>
+      {cam && <Camera onShot={(b) => { setCam(false); onPhoto(b); }} onGallery={() => { setCam(false); fileRef.current?.click(); }} onClose={() => setCam(false)} />}
 
       {things.length > 0 && (
         <section className="block" aria-labelledby="shelfTitle">
@@ -254,7 +261,7 @@ function highlight(src: string): ReactNode[] {
 }
 
 // ----------------------------------------------------------------- app view ---
-function AppView(p: AppScreen & { onNew: () => void; onTimer: (t: RunningTimer) => void; say: (m: string) => void }) {
+function AppView(p: AppScreen & { onNew: () => void; onTimer: (t: RunningTimer) => void; say: (m: string) => void; timer: RunningTimer | null; now: number }) {
   const [lang, setLang] = useState<LangCode>(p.lang ?? (localStorage.getItem('lang') as LangCode) ?? 'en');
   const [program, setProgram] = useState(p.program ?? '');
   const [streaming, setStreaming] = useState(false);
@@ -438,6 +445,7 @@ function AppView(p: AppScreen & { onNew: () => void; onTimer: (t: RunningTimer) 
   if (fresh && fresh !== 'Untitled object' && isMain) lastTitle.current = fresh;
   const title = lastTitle.current || (fresh && fresh !== 'Untitled object' ? fresh : 'Reading the object…');
   const theme = useMemo(() => makeTheme(accent), [accent]);
+  const host = useMemo(() => ({ timer: p.timer, now: p.now }), [p.timer, p.now]);
   const stage = useMemo(() => ({ photo: p.photo, marks: marksEl, dock: dockEl }), [p.photo, marksEl, dockEl]);
   const goBack = () => { const prev = back[back.length - 1]; setBack(back.slice(0, -1)); setProgram(prev); if (back.length === 1) { setIsMain(true); setInitialState(getThing(p.thingId)?.state); } };
   const kicker = streaming ? (lastTitle.current ? 'Writing its app' : 'Point is looking') : p.shared ? 'This object has an app' : 'Its app';
@@ -494,20 +502,22 @@ function AppView(p: AppScreen & { onNew: () => void; onTimer: (t: RunningTimer) 
         )}
         <div className="sheet-body">
           {error && <p className="err">Couldn't make the app: {error} <button className="link" onClick={() => run(stack.length > 1 ? stack.slice(0, -1) : [firstTurn(langName)], stack.length <= 1)}>Try again</button></p>}
-          {!program && streaming && <Skeleton />}
+          {streaming && <ScanLog program={program} main={isMain} lang={langName} />}
           {program && (
             <ThemeProvider mode="light" lightTheme={theme}>
               <StageContext.Provider value={stage}>
+               <HostContext.Provider value={host}>
                 <Renderer response={program} library={library} isStreaming={streaming}
                   key={streaming ? 'live' : `done-${program.length}-${isMain}-${remount}`}
                   onAction={onAction} onStateUpdate={onStateUpdate} initialState={isMain ? initialState : undefined} />
+               </HostContext.Provider>
               </StageContext.Provider>
             </ThemeProvider>
           )}
         </div>
         <form className="askbar" onSubmit={(e) => { e.preventDefault(); askObject(ask); }}>
           <button type="button" className={`mic ${listening ? 'on' : ''}`} onClick={listen} disabled={streaming} aria-label="Ask by voice"><Icon name="mic" size={18} /></button>
-          <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder={listening ? 'Listening…' : lastTitle.current ? `Ask the ${title.split(' ').slice(-2).join(' ').toLowerCase()} anything` : 'Ask it anything, by voice or typing'} disabled={streaming} aria-label="Ask the object" />
+          <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder={listening ? 'Listening…' : 'Ask it anything, by voice or typing'} disabled={streaming} aria-label="Ask the object" />
           <button className="send" disabled={streaming || !ask.trim()} aria-label="Ask"><Icon name="send" size={18} /></button>
         </form>
       </section>
@@ -517,11 +527,35 @@ function AppView(p: AppScreen & { onNew: () => void; onTimer: (t: RunningTimer) 
   );
 }
 
-function Skeleton() {
+/** A live log of what Point is doing, driven by the program as it streams in. */
+function ScanLog({ program, main, lang }: { program: string; main: boolean; lang: string }) {
+  const [t0] = useState(() => performance.now());
+  const [, force] = useState(0);
+  useEffect(() => { const iv = setInterval(() => force((n) => n + 1), 100); return () => clearInterval(iv); }, []);
+  const secs = ((performance.now() - t0) / 1000).toFixed(1);
+  const name = program ? appTitle(program) : '';
+  const named = name && name !== 'Untitled object';
+  const marks = (program.match(/Marker\(/g) ?? []).length;
+  const acts = [...program.matchAll(/@(Timer|Remind|Call)\(/g)].map((m) => ({ Timer: 'a timer', Remind: 'reminders', Call: 'a call button' } as Record<string, string>)[m[1]]);
+  const live = /\$[a-z]/i.test(program);
+  const steps: [string, boolean][] = main ? [
+    [named ? `It\u2019s a ${name}` : 'Looking at the photo', !!named],
+    [marks ? `Found ${marks} part${marks > 1 ? 's' : ''} to mark on it` : 'Reading its labels and buttons', marks > 0 && /\n(?!m\d|\s*m\d)\w+\s*=/.test(program.split(/Marker\(/).pop() ?? '')],
+    [acts.length ? `Setting up ${[...new Set(acts)].join(' and ')}` : live ? 'Wiring the live answers' : 'Designing its screens', acts.length > 0 || live],
+    [`Writing it in ${lang}`, false],
+  ] : [['Reading your question', program.length > 0], ['Designing the answer', false]];
+  const active = steps.findIndex(([, done]) => !done);
   return (
-    <div className="skeleton" aria-hidden="true">
-      <i style={{ width: '62%', height: 22 }} /><i style={{ width: '40%' }} />
-      <i style={{ height: 220, marginTop: 18 }} /><i style={{ height: 44 }} /><i style={{ height: 44 }} />
+    <div className="scanlog" aria-live="polite">
+      <div className="sl-head"><span className="live-dot" /><b>{main ? 'Point is writing its app' : 'Point is answering'}</b><span className="sl-time">{secs} s</span></div>
+      <ol>
+        {steps.map(([text, done], i) => (
+          <li key={i} className={done ? 'done' : i === active ? 'now' : ''}>
+            <span className="sl-mark">{done ? <Icon name="check" size={13} stroke={3} /> : null}</span>{text}
+          </li>
+        ))}
+      </ol>
+      <div className="sl-bar"><i style={{ width: `${Math.min(96, 8 + program.length / 40)}%` }} /></div>
     </div>
   );
 }
@@ -529,26 +563,40 @@ function Skeleton() {
 // --------------------------------------------------------------- sticker ---
 function Sticker({ id, title, photo, onClose }: { id: string; title: string; photo: string; onClose: () => void }) {
   const [qr, setQr] = useState('');
-  const url = appUrl(id);
-  useEffect(() => { QRCode.toDataURL(url, { margin: 1, width: 560, color: { dark: '#14130f', light: '#ffffff' } }).then(setQr); }, [url]);
   const [copied, setCopied] = useState(false);
+  const url = appUrl(id);
+  useEffect(() => { QRCode.toDataURL(url, { margin: 0, width: 640, errorCorrectionLevel: 'M', color: { dark: '#15140f', light: '#ffffff' } }).then(setQr); }, [url]);
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, [onClose]);
+  const canShare = typeof navigator.share === 'function';
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="QR sticker" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="sticker print-target">
-          <div className="st-top"><Logo /> <span>Scan me</span></div>
-          {qr && <img className="st-qr" src={qr} alt={`QR code for ${title}`} />}
-          <p className="st-title">{title}</p>
-          <p className="st-sub">Point your phone camera here for my app</p>
-          <img className="st-photo" src={photo} alt="" />
+      <div className="modal-card stk-modal" onClick={(e) => e.stopPropagation()}>
+        <button className="stk-close" onClick={onClose} aria-label="Close"><Icon name="x" size={18} /></button>
+        <div className="stk-preview">
+          <div className="label print-target">
+            <div className="lb-top"><Logo /><b>Point</b><span>Scan me</span></div>
+            <div className="lb-obj"><img src={photo} alt="" /><b>{title}</b></div>
+            <div className="lb-qr">{qr && <img src={qr} alt={`QR code that opens the app for ${title}`} />}<i className="tl" /><i className="tr" /><i className="bl" /><i className="br" /></div>
+            <p className="lb-cta">Point your phone camera here<br />for my app</p>
+            <p className="lb-small">9 languages · nothing to install · {url.replace(/^https?:\/\//, '')}</p>
+          </div>
         </div>
-        <p className="modal-note">Print it and stick it on the object. Anyone who scans it opens this app, in their own language.</p>
-        <div className="modal-actions">
-          <button className="btn primary" onClick={() => window.print()}>Print sticker</button>
-          <button className="btn" onClick={() => { navigator.clipboard.writeText(url); setCopied(true); }}>{copied ? 'Link copied' : 'Copy link'}</button>
-          <button className="btn" onClick={onClose}>Done</button>
+        <div className="stk-side">
+          <p className="kicker dark"><span className="live-dot" />Its sticker is ready</p>
+          <h2>Stick it on the {title.split(' ').slice(-1)[0].toLowerCase()}.</h2>
+          <ul className="stk-points">
+            <li><Icon name="camera" size={17} />Anyone who scans it opens this app instantly, in their own language.</li>
+            <li><Icon name="users" size={17} />Everyone shares one live app: timers, choices and reminders show up on every phone.</li>
+            <li><Icon name="spark" size={17} />Nothing to install, no account.</li>
+          </ul>
+          <div className="stk-actions">
+            <button className="btn primary" onClick={() => window.print()}><Icon name="print" size={17} />Print sticker</button>
+            {canShare
+              ? <button className="btn" onClick={() => navigator.share({ title, text: `${title}: its app`, url }).catch(() => {})}><Icon name="send" size={17} />Share link</button>
+              : <button className="btn" onClick={() => { navigator.clipboard.writeText(url); setCopied(true); }}><Icon name="link" size={17} />{copied ? 'Link copied' : 'Copy link'}</button>}
+          </div>
+          <a className="stk-url" href={url} target="_blank" rel="noopener">{url}</a>
         </div>
-        <p className="modal-url">{url}</p>
       </div>
     </div>
   );

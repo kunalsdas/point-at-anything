@@ -99,6 +99,72 @@ export const ObjectPhoto = defineComponent({
   component: ({ props }) => <ObjectPhotoView markers={props.markers as never} caption={props.caption} />,
 });
 
+// ------------------------------------------------------- answer screens ---
+/** What the host knows that the app can show live (a running timer). */
+export const HostContext = createContext<{ timer: { label: string; endsAt: number } | null; now: number }>({ timer: null, now: 0 });
+
+const TONE_ICON: Record<string, string> = {
+  go: 'M20 6L9 17l-5-5', stop: 'M18 6L6 18M6 6l12 12', wait: 'M12 7v5l3 2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', info: 'M12 16v-4M12 8h.01M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z',
+};
+export const Verdict = defineComponent({
+  name: 'Verdict',
+  props: z.object({
+    tone: z.enum(['go', 'stop', 'wait', 'info']).describe('go = yes / allowed / safe; stop = no / not allowed / danger; wait = not yet, a time or condition applies; info = neutral, e.g. asking for inputs'),
+    title: z.string().describe('The answer in a few words, e.g. "You can park" or "No parking until 5 PM"'),
+    detail: z.string().optional().describe('One short line on why, quoting the rule from the object'),
+  }),
+  description: 'A big, coloured answer to the person\'s question. Use it for every live decision, computed with ternaries on $variables.',
+  component: ({ props }) => (
+    <div className={`pv pv-${props.tone}`} key={props.title} role="status" aria-live="polite">
+      <span className="pv-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d={TONE_ICON[props.tone] ?? TONE_ICON.info} /></svg></span>
+      <span className="pv-text"><b>{props.title}</b>{props.detail && <span>{props.detail}</span>}</span>
+    </div>
+  ),
+});
+
+const KIND_ICON: Record<string, string> = {
+  timer: 'M10 2h4M12 14l3-3M12 22a8 8 0 1 0 0-16 8 8 0 0 0 0 16z',
+  remind: 'M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0',
+  call: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z',
+};
+function ActionCardView({ title, detail, kind, chips, label, act }: { title: string; detail?: string; kind: string; chips?: string[]; label: string; act?: unknown }) {
+  const trigger = useTriggerAction();
+  const formName = useFormName();
+  const streaming = useIsStreaming();
+  const { timer, now } = useContext(HostContext);
+  const [clicked, setClicked] = useState(0);
+  const norm = (x: string) => x.toLowerCase().replace(/timer|cycle|\s+/g, '');
+  const running = kind === 'timer' && !!timer && timer.endsAt > now
+    && ((clicked > 0 && timer.endsAt > clicked) || (norm(title).length > 2 && norm(timer.label).length > 2 && (norm(title).includes(norm(timer.label)) || norm(timer.label).includes(norm(title)))));
+  const left = running ? Math.max(0, Math.round((timer!.endsAt - now) / 1000)) : 0;
+  return (
+    <div className={`pa pa-${kind} ${running ? 'running' : ''}`}>
+      <span className="pa-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={KIND_ICON[kind] ?? KIND_ICON.timer} /></svg></span>
+      <div className="pa-body">
+        <b>{title}</b>
+        {detail && <p>{detail}</p>}
+        {!!chips?.length && <div className="pa-chips">{chips.map((c, i) => <span key={i}>{c}</span>)}</div>}
+      </div>
+      {running
+        ? <span className="pa-live"><i />{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} left</span>
+        : <button type="button" className="pa-go" disabled={streaming || act == null} onClick={() => { setClicked(Date.now()); trigger(label, formName, act as never); }}>{label}</button>}
+    </div>
+  );
+}
+export const ActionCard = defineComponent({
+  name: 'ActionCard',
+  props: z.object({
+    title: z.string().describe('What this does, e.g. "Wash timer" or "Dose reminders"'),
+    detail: z.string().optional().describe('One short line, e.g. "Standard wash for a 34L load"'),
+    kind: z.enum(['timer', 'remind', 'call']),
+    chips: z.array(z.string()).optional().describe('The concrete values, e.g. ["35 min"] or ["8:00 AM", "2:00 PM", "8:00 PM", "3 days"] or ["1800-180-1104"]'),
+    label: z.string().describe('Button text, short, e.g. "Start", "Set reminders", "Call"'),
+    action: action().describe('@Timer, @Remind or @Call, pre-filled'),
+  }),
+  description: 'A card for one real action the app performs on the phone (timer, reminders, call), already set up with the values read from the object.',
+  component: ({ props }) => <ActionCardView title={props.title} detail={props.detail} kind={props.kind} chips={props.chips} label={props.label} act={props.action} />,
+});
+
 // ---------------------------------------------------------------- actions ---
 export const Remind = defineAction({
   name: 'Remind',
@@ -118,7 +184,7 @@ export const Call = defineAction({
 
 export const library = openuiLibrary.extend({
   components: {
-    add: [Marker, { component: ObjectPhoto, slots: ['Card.children', 'TabItem.content', 'AccordionItem.content'] }],
+    add: [Marker, ...[ObjectPhoto, Verdict, ActionCard].map((component) => ({ component, slots: ['Card.children', 'TabItem.content', 'AccordionItem.content'] }))],
   },
   actions: { add: [Remind, Timer, Call] },
 });
