@@ -1,12 +1,15 @@
 // Point's OpenUI library: the stock components plus an on-photo component and
 // three real-world actions the model can attach to any button.
 import { createContext, useContext, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { defineComponent, defineAction, action, useTriggerAction, useFormName, useIsStreaming } from '@openuidev/react-lang';
 import { openuiLibrary } from '@openuidev/react-ui/genui-lib';
 import { z } from 'zod/v4';
 
-/** The photo the app was generated from, provided by the host page. */
-export const PhotoContext = createContext<string>('');
+/** The photo the app was generated from, and where the host draws on it: markers go onto the
+ *  big photo ("stage") beside the app, the selected part's card into the stage's dock. */
+export interface Stage { photo: string; marks: HTMLElement | null; dock: HTMLElement | null }
+export const StageContext = createContext<Stage>({ photo: '', marks: null, dock: null });
 
 export const Marker = defineComponent({
   name: 'Marker',
@@ -24,7 +27,7 @@ type MarkerProps = { label: string; box: number[]; note?: string; action?: unkno
 const clamp = (v: number) => Math.max(0, Math.min(1000, Number.isFinite(v) ? v : 0));
 
 function ObjectPhotoView({ markers, caption }: { markers: { props: MarkerProps }[]; caption?: string }) {
-  const photo = useContext(PhotoContext);
+  const { photo, marks, dock } = useContext(StageContext);
   const trigger = useTriggerAction();
   const formName = useFormName();
   const streaming = useIsStreaming();
@@ -33,43 +36,55 @@ function ObjectPhotoView({ markers, caption }: { markers: { props: MarkerProps }
   useEffect(() => { if (sel >= items.length) setSel(0); }, [items.length, sel]);
   const cur = items[sel];
   if (!photo) return null;
+
+  const pins = items.map((m, i) => {
+    const [y0, x0, y1, x1] = m.box.map(clamp);
+    const top = Math.min(y0, y1) / 10, left = Math.min(x0, x1) / 10, h = Math.abs(y1 - y0) / 10, w = Math.abs(x1 - x0) / 10;
+    return (
+      <button key={i} type="button" className={`op-mark ${i === sel ? 'on' : ''}`} style={{ top: `${top}%`, left: `${left}%`, width: `${w}%`, height: `${h}%`, animationDelay: `${i * 90}ms` }}
+        onClick={() => setSel(i)} aria-label={`${i + 1}. ${m.label}`} aria-pressed={i === sel}>
+        <span className="op-num">{i + 1}</span>
+      </button>
+    );
+  });
+  const card = cur && (
+    <div className="op-detail" aria-live="polite" key={sel}>
+      <span className="op-badge">{sel + 1}</span>
+      <div className="op-text">
+        <b>{cur.label}</b>
+        {cur.note && <p>{cur.note}</p>}
+      </div>
+      {cur.action != null && (
+        <button type="button" className="op-go" disabled={streaming} onClick={() => trigger(cur.label, formName, cur.action as never)}>Tell me more</button>
+      )}
+    </div>
+  );
+  const chips = items.length > 1 && (
+    <div className="op-chips" role="tablist" aria-label="Marked parts">
+      {items.map((m, i) => (
+        <button key={i} type="button" role="tab" aria-selected={i === sel} className={i === sel ? 'on' : ''} onClick={() => setSel(i)}>
+          <span>{i + 1}</span>{m.label}
+        </button>
+      ))}
+    </div>
+  );
+
+  // Drawn on the big photo beside the app; the app itself only keeps a pointer to it.
+  if (marks && dock) {
+    return (
+      <>
+        {createPortal(pins, marks)}
+        {createPortal(<>{chips}{card}</>, dock)}
+        <p className="op-hint"><span className="op-hint-dot" />{caption || 'Tap a number on the photo to see what that part does.'}</p>
+      </>
+    );
+  }
   return (
     <div className="op">
-      <div className="op-stage">
-        <img src={photo} alt="The object" />
-        {items.map((m, i) => {
-          const [y0, x0, y1, x1] = m.box.map(clamp);
-          const top = Math.min(y0, y1) / 10, left = Math.min(x0, x1) / 10, h = Math.abs(y1 - y0) / 10, w = Math.abs(x1 - x0) / 10;
-          return (
-            <button key={i} type="button" className={`op-mark ${i === sel ? 'on' : ''}`} style={{ top: `${top}%`, left: `${left}%`, width: `${w}%`, height: `${h}%` }}
-              onClick={() => setSel(i)} aria-label={`${i + 1}. ${m.label}`}>
-              <span className="op-num">{i + 1}</span>
-            </button>
-          );
-        })}
-      </div>
+      <div className="op-stage"><img src={photo} alt="The object" />{pins}</div>
       {caption && <p className="op-caption">{caption}</p>}
-      {cur && (
-        <div className="op-detail" aria-live="polite">
-          <span className="op-badge">{sel + 1}</span>
-          <div className="op-text">
-            <b>{cur.label}</b>
-            {cur.note && <p>{cur.note}</p>}
-          </div>
-          {cur.action != null && (
-            <button type="button" className="op-go" disabled={streaming} onClick={() => trigger(cur.label, formName, cur.action as never)}>Show me</button>
-          )}
-        </div>
-      )}
-      {items.length > 1 && (
-        <div className="op-chips" role="tablist" aria-label="Marked parts">
-          {items.map((m, i) => (
-            <button key={i} type="button" role="tab" aria-selected={i === sel} className={i === sel ? 'on' : ''} onClick={() => setSel(i)}>
-              <span>{i + 1}</span>{m.label}
-            </button>
-          ))}
-        </div>
-      )}
+      {card}
+      {chips}
     </div>
   );
 }

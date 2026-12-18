@@ -16,7 +16,7 @@ export async function accentFromPhoto(dataUrl: string): Promise<string> {
     bins[bin] += s; sat[bin] += 1;
   }
   const best = bins.indexOf(Math.max(...bins));
-  if (bins[best] < 20) return '#1f2a24'; // mostly grey/white objects: keep the ink accent
+  if (bins[best] < 20) return '#d9481a'; // mostly grey/white objects: Point's own orange
   const hue = best * 15 + 7;
   return `hsl(${hue} 70% 36%)`; // dark enough for white text on buttons
 }
