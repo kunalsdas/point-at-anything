@@ -34,6 +34,7 @@ const RULES = [
   'Write the app as the object\'s own app, speaking to the person using it ("Turn the dial to…"), not about the photo ("The image shows…").',
   'Every user-visible string must be in the language the user asked for.',
   'DECISION TOOLS MUST BE LIVE. When the app answers a question that depends on the person\'s choices (can I park now, which programme for this load, is the next dose due, is this light urgent), bind each input to a $variable (the value argument of Select, RadioGroup, Slider or SwitchGroup) and compute the verdict with ternary expressions on those $variables, so it updates instantly without asking the assistant. Never show a fixed verdict that ignores the inputs. Show the verdict as a Verdict (tone go, stop or wait); until the inputs are chosen, show Verdict("info", ...) asking for them.',
+  'SAFETY OVERRIDES ACTIONS: if the object is expired (compare the printed expiry with today\'s date), recalled, damaged, leaking or otherwise unsafe to use, put Verdict("stop", ...) right after the ObjectPhoto saying so plainly (e.g. "Expired in May 2020: don\'t take it") with what to do instead, and add NO reminder or timer for using it. Replace it with safe next steps (how to dispose of it, what to buy or ask for).',
   'Get the logic right: read the exact days, hours and exceptions printed on the object and encode them faithfully in the ternary conditions.',
   'Strings are plain text or simple markdown: never put HTML tags such as <span> or <br> inside any string.',
   'Put the live Verdict directly under the inputs it depends on, inside the same Card, so it is visible as soon as the person chooses. Use Callout only for warnings and notes, never for the answer.',
@@ -79,7 +80,8 @@ export const SYSTEM_PROMPT = library.prompt({
 });
 
 export function firstTurnText(lang: string) {
-  return `Make the app for the object in this photo. Write all user-visible text in ${lang}.`;
+  const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  return `Make the app for the object in this photo. Today is ${today}. Write all user-visible text in ${lang}.`;
 }
 
 export function followUpText(message: string, context: unknown, formState: unknown, lang: string) {
